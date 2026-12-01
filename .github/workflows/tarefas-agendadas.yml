@@ -1,0 +1,80 @@
+name: Tarefas agendadas
+
+# Substitui os dois jobs do Cloud Scheduler (CLAUDE.md §4.8): chama os
+# endpoints internos da API com o segredo partilhado em `X-Cron-Secret`.
+#
+# Duas protecções contra envios em duplicado:
+#  - só corre com a variável do repositório TAREFAS_AGENDADAS_ATIVAS=true.
+#    Liga-se no dia da mudança, depois de apagar os jobs do Cloud Scheduler:
+#    os dois sistemas ao mesmo tempo enviariam os lembretes duas vezes;
+#  - sem novas tentativas (`curl` sem --retry, passo único): repetir
+#    reenviaria a quem já recebeu.
+#
+# Horas em UTC; Luanda é UTC+1 todo o ano. O GitHub pode atrasar um agendamento
+# alguns minutos em horas de muita carga, o que não tem importância para
+# nenhuma das duas tarefas.
+
+on:
+  schedule:
+    - cron: "0 3 * * *" # 04:00 em Luanda: eliminar contas pendentes (W-03)
+    - cron: "0 17 * * *" # 18:00 em Luanda: lembretes de exercícios
+  # Correr à mão (Actions > Tarefas agendadas > Run workflow), por exemplo
+  # para confirmar que tudo funciona no dia da mudança.
+  workflow_dispatch:
+    inputs:
+      tarefa:
+        description: Tarefa a correr
+        required: true
+        type: choice
+        options:
+          - eliminar-contas-pendentes
+          - lembretes-exercicios
+
+# Nunca duas execuções da mesma tarefa em simultâneo.
+concurrency:
+  group: tarefas-agendadas-${{ github.event.schedule || inputs.tarefa }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  chamar:
+    if: vars.TAREFAS_AGENDADAS_ATIVAS == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Escolher a tarefa
+        id: tarefa
+        env:
+          AGENDAMENTO: ${{ github.event.schedule }}
+          PEDIDA: ${{ inputs.tarefa }}
+        run: |
+          case "${PEDIDA:-$AGENDAMENTO}" in
+            "0 3 * * *" | eliminar-contas-pendentes) echo "caminho=eliminar-contas-pendentes" >> "$GITHUB_OUTPUT" ;;
+            "0 17 * * *" | lembretes-exercicios) echo "caminho=lembretes-exercicios" >> "$GITHUB_OUTPUT" ;;
+            *) echo "Tarefa desconhecida: ${PEDIDA:-$AGENDAMENTO}" >&2; exit 1 ;;
+          esac
+
+      - name: Chamar a API
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          CAMINHO: ${{ steps.tarefa.outputs.caminho }}
+          # Ex.: https://jpa-api.onrender.com (sem barra no fim, sem /api).
+          API_URL: ${{ vars.API_URL }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "Falta o segredo CRON_SECRET no repositório." >&2
+            exit 1
+          fi
+          if [ -z "$API_URL" ]; then
+            echo "Falta a variável API_URL no repositório (endereço do serviço no Render)." >&2
+            exit 1
+          fi
+          # Directo ao serviço da API, não pelo domínio do site: o rewrite do
+          # Vercel corta pedidos demorados, e enviar os lembretes pode levar
+          # mais do que esse limite. `--fail-with-body` faz o passo falhar com
+          # qualquer resposta 4xx/5xx e mostra o corpo do erro.
+          curl --silent --show-error --fail-with-body --max-time 540 \
+            -X POST "${API_URL%/}/interno/${CAMINHO}" \
+            -H "X-Cron-Secret: ${CRON_SECRET}"
+          echo

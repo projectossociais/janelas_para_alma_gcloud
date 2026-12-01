@@ -1,4 +1,4 @@
-"""Engine e sessão do SQLAlchemy — Postgres próprio (Cloud SQL em produção,
+"""Engine e sessão do SQLAlchemy — Postgres próprio (Neon em produção,
 container em desenvolvimento). Ver infra/docker/api.Dockerfile e
 docker-compose.yml.
 """
