@@ -1,0 +1,110 @@
+# Blueprint do Render para a API principal (FastAPI).
+#
+# Estado: PREPARADO, AINDA NÃO EM PRODUÇÃO. A produção continua no Cloud Run
+# (infra/gcloud/, job `deploy-api` do CI) até à mudança combinada. Este
+# ficheiro serve para criar o serviço no Render apontado à base de dados da
+# Neon e testá-lo antes de trocar o endereço em frontend/vercel.json.
+#
+# Como usar: no painel do Render, New > Blueprint, escolher este repositório.
+# O Render pede no ecrã o valor de cada variável marcada `sync: false`
+# (segredos e valores que hoje vivem no Secret Manager e nas variáveis
+# GCP_* do GitHub Actions). Nunca escrever esses valores neste ficheiro.
+#
+# O scanner (`janelas-scanner-api`) tem repositório e blueprint próprios e
+# não é tocado por este ficheiro.
+
+services:
+  - type: web
+    name: jpa-api
+    runtime: docker
+    # Frankfurt: a mesma cidade do projecto Neon (aws-eu-central-1). A região
+    # de um serviço Render não se muda depois de criado.
+    region: frankfurt
+    # 512 MB. A imagem traz o Tesseract (OCR dos comprovativos): confirmar com
+    # uma captura de ecrã grande que chega, antes da mudança; se não chegar,
+    # subir para `standard` (2 GB).
+    plan: starter
+    branch: main
+    dockerfilePath: ./infra/docker/api.Dockerfile
+    # O Dockerfile faz `COPY api/ ./`: o contexto é a raiz do repositório.
+    dockerContext: .
+    # Corre antes de cada versão nova começar a servir pedidos; se falhar, a
+    # versão antiga continua no ar. Substitui o 05-migrate.sh.
+    preDeployCommand: python -m alembic upgrade head
+    # Não toca na base de dados, por isso não mantém a Neon acordada.
+    healthCheckPath: /saude
+    # Desligado enquanto o Cloud Run for a produção: os deploys de teste
+    # fazem-se à mão no painel. No dia da mudança passa a `checksPass`
+    # (só publica depois de o CI do GitHub passar).
+    autoDeployTrigger: "off"
+    buildFilter:
+      paths:
+        - api/**
+        - infra/docker/api.Dockerfile
+        - render.yaml
+    envVars:
+      - key: PORT
+        value: "8000"
+      - key: AMBIENTE
+        value: producao
+      - key: FRONTEND_ORIGINS
+        value: '["https://janelasparaalma.com","https://www.janelasparaalma.com"]'
+      - key: FRONTEND_BASE_URL
+        value: https://janelasparaalma.com
+
+      # --- Base de dados (Neon) e sessão ---------------------------------
+      # Formato: postgresql+psycopg://UTILIZADOR:PASSWORD@HOST/jpa?sslmode=require
+      - key: DATABASE_URL
+        sync: false
+      # Tem de ser EXACTAMENTE a chave actual de produção (jpa-jwt-secret-key):
+      # uma chave diferente desliga a sessão de toda a gente (CLAUDE.md §10).
+      - key: JWT_SECRET_KEY
+        sync: false
+
+      # --- Cloudflare R2 --------------------------------------------------
+      - key: R2_ENDPOINT_URL
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: R2_BUCKET
+        sync: false
+      - key: R2_PUBLIC_BASE_URL
+        sync: false
+      - key: R2_BUCKET_COMPROVATIVOS
+        sync: false
+      - key: R2_BUCKET_VIDEOS
+        sync: false
+
+      # --- Email (Resend) -------------------------------------------------
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_REMETENTE
+        sync: false
+
+      # --- Pagamento Premium: copiar os valores actuais, sem os alterar ---
+      # O preço tem de bater com o que o site mostra (CLAUDE.md §1).
+      - key: SUBSCRIPTION_PRICE_KZ
+        sync: false
+      - key: PAYMENT_DEST_IBAN
+        sync: false
+      - key: PAYMENT_DEST_PHONE
+        sync: false
+      - key: PAYMENT_DEST_NAME_KEYWORDS
+        sync: false
+
+      # --- Endpoints internos e integrações -------------------------------
+      # O mesmo valor que os jobs diários enviam em X-Cron-Secret.
+      - key: CRON_SECRET
+        sync: false
+      - key: REVENUECAT_WEBHOOK_SEGREDO
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+
+      # Não definidas de propósito (ficam os valores por omissão de
+      # api/app/core/config.py, como hoje, salvo se o Cloud Run as tiver):
+      # PAYMENT_MAX_AGE_DAYS, PAYMENT_AUTO_APROVACAO, PAYMENT_AUTO_APROVAR_IMAGENS,
+      # PAYMENT_ACEITAR_INTERBANCARIO_PENDENTE, PAYMENT_PRODUCERS_CONFIAVEIS,
+      # EMAIL_EQUIPA. JOGO_PAGAMENTOS_SIMULADOS nunca em produção.
