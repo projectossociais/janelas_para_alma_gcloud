@@ -1,4 +1,8 @@
-# Deploy no Google Cloud Run
+# Deploy no Google Cloud Run (histórico)
+
+> **Já não é a produção.** Desde Dezembro de 2026 a API corre no Render (`render.yaml`)
+> e a base de dados na Neon; ver `CLAUDE.md` §2. Estes scripts ficam como registo do
+> alojamento anterior e não devem ser corridos contra a produção.
 
 Scripts de provisionamento e deploy **da API**. O frontend não está aqui — é servido
 pelo Vercel (conta e CI/CD próprios, domínio `janelasparaalma.com`), com deploy

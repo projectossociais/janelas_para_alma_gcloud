@@ -1,14 +1,10 @@
-# Blueprint do Render para a API principal (FastAPI).
-#
-# Estado: PREPARADO, AINDA NÃO EM PRODUÇÃO. A produção continua no Cloud Run
-# (infra/gcloud/, job `deploy-api` do CI) até à mudança combinada. Este
-# ficheiro serve para criar o serviço no Render apontado à base de dados da
-# Neon e testá-lo antes de trocar o endereço em frontend/vercel.json.
+# Blueprint do Render para a API principal (FastAPI) -- a produção.
+# A base de dados é o projecto `JPA` na Neon (Frankfurt). Ver CLAUDE.md §2.
 #
 # Como usar: no painel do Render, New > Blueprint, escolher este repositório.
 # O Render pede no ecrã o valor de cada variável marcada `sync: false`
-# (segredos e valores que hoje vivem no Secret Manager e nas variáveis
-# GCP_* do GitHub Actions). Nunca escrever esses valores neste ficheiro.
+# (segredos e valores próprios da produção). Nunca escrever esses valores
+# neste ficheiro.
 #
 # O scanner (`janelas-scanner-api`) tem repositório e blueprint próprios e
 # não é tocado por este ficheiro.
@@ -20,23 +16,22 @@ services:
     # Frankfurt: a mesma cidade do projecto Neon (aws-eu-central-1). A região
     # de um serviço Render não se muda depois de criado.
     region: frankfurt
-    # 512 MB. A imagem traz o Tesseract (OCR dos comprovativos): confirmar com
-    # uma captura de ecrã grande que chega, antes da mudança; se não chegar,
-    # subir para `standard` (2 GB).
+    # 512 MB. A imagem traz o Tesseract (OCR dos comprovativos):
+    # se o OCR de uma captura grande rebentar a memória, subir para
+    # `standard` (2 GB).
     plan: starter
     branch: main
     dockerfilePath: ./infra/docker/api.Dockerfile
     # O Dockerfile faz `COPY api/ ./`: o contexto é a raiz do repositório.
     dockerContext: .
     # Corre antes de cada versão nova começar a servir pedidos; se falhar, a
-    # versão antiga continua no ar. Substitui o 05-migrate.sh.
+    # versão antiga continua no ar.
     preDeployCommand: python -m alembic upgrade head
     # Não toca na base de dados, por isso não mantém a Neon acordada.
     healthCheckPath: /saude
-    # Desligado enquanto o Cloud Run for a produção: os deploys de teste
-    # fazem-se à mão no painel. No dia da mudança passa a `checksPass`
-    # (só publica depois de o CI do GitHub passar).
-    autoDeployTrigger: "off"
+    # Publica cada commit de `main`, mas só depois de o CI do GitHub passar
+    # nesse commit (.github/workflows/ci.yml) -- o mesmo portão de sempre.
+    autoDeployTrigger: checksPass
     buildFilter:
       paths:
         - api/**
@@ -56,8 +51,7 @@ services:
       # Formato: postgresql+psycopg://UTILIZADOR:PASSWORD@HOST/jpa?sslmode=require
       - key: DATABASE_URL
         sync: false
-      # Tem de ser EXACTAMENTE a chave actual de produção (jpa-jwt-secret-key):
-      # uma chave diferente desliga a sessão de toda a gente (CLAUDE.md §10).
+      # Trocar esta chave desliga a sessão de toda a gente (CLAUDE.md §10).
       - key: JWT_SECRET_KEY
         sync: false
 
@@ -83,7 +77,7 @@ services:
       - key: EMAIL_REMETENTE
         sync: false
 
-      # --- Pagamento Premium: copiar os valores actuais, sem os alterar ---
+      # --- Pagamento Premium ----------------------------------------------
       # O preço tem de bater com o que o site mostra (CLAUDE.md §1).
       - key: SUBSCRIPTION_PRICE_KZ
         sync: false
@@ -95,7 +89,8 @@ services:
         sync: false
 
       # --- Endpoints internos e integrações -------------------------------
-      # O mesmo valor que os jobs diários enviam em X-Cron-Secret.
+      # O mesmo valor do segredo CRON_SECRET do GitHub
+      # (.github/workflows/tarefas-agendadas.yml).
       - key: CRON_SECRET
         sync: false
       - key: REVENUECAT_WEBHOOK_SEGREDO
@@ -104,7 +99,7 @@ services:
         sync: false
 
       # Não definidas de propósito (ficam os valores por omissão de
-      # api/app/core/config.py, como hoje, salvo se o Cloud Run as tiver):
+      # api/app/core/config.py):
       # PAYMENT_MAX_AGE_DAYS, PAYMENT_AUTO_APROVACAO, PAYMENT_AUTO_APROVAR_IMAGENS,
       # PAYMENT_ACEITAR_INTERBANCARIO_PENDENTE, PAYMENT_PRODUCERS_CONFIAVEIS,
       # EMAIL_EQUIPA. JOGO_PAGAMENTOS_SIMULADOS nunca em produção.

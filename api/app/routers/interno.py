@@ -1,5 +1,5 @@
-"""Endpoints chamados por infra própria (Cloud Scheduler), nunca por um
-browser -- protegidos por `obter_cron_valido` (segredo em cabeçalho), nunca
+"""Endpoints chamados por infra própria (tarefas agendadas, ver CLAUDE.md
+§4.8), nunca por um browser -- protegidos por `obter_cron_valido` (segredo em cabeçalho), nunca
 por sessão de utilizador. Ver docs/BACKLOG.md, W-03.
 """
 

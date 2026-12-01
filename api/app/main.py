@@ -110,5 +110,6 @@ app.include_router(webhooks.router)
 
 @app.get("/saude")
 def saude() -> dict[str, str]:
-    """Healthcheck — usado pelo Cloud Run e pelo docker-compose."""
+    """Healthcheck — usado pelo Render e pelo docker-compose. Não toca na
+    base de dados, para não manter a Neon acordada (CLAUDE.md §2)."""
     return {"estado": "ok"}

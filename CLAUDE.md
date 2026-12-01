@@ -16,11 +16,11 @@ lições aprendidas com bugs reais **mantêm-se** — só a infraestrutura por b
 | | Antigo | Aqui |
 |---|---|---|
 | Auth | Supabase Auth | Serviço próprio (`api/app/services/auth_service.py`), JWT próprio |
-| Base de dados | Supabase Postgres + RLS | Postgres próprio (Cloud SQL em produção), sem RLS — autorização vive na API |
+| Base de dados | Supabase Postgres + RLS | Postgres próprio (Neon em produção), sem RLS — autorização vive na API |
 | Storage | Supabase Storage | Cloudflare R2 (compatível com S3) |
 | Frontend | Vercel (build antigo, Lovable) | **Vercel** (conta e CI/CD próprios do projecto, domínio `janelasparaalma.com`) — reaproveitado deliberadamente, ver nota abaixo |
 | Deploy do frontend | Vercel + Supabase cloud | Vercel, automático a cada push/merge em `main` |
-| Deploy da API | Vercel + Supabase cloud | Container Docker no Google Cloud Run, manual (`infra/gcloud/`) |
+| Deploy da API | Vercel + Supabase cloud | Container Docker no Render (`render.yaml`), automático a cada push/merge em `main` depois de o CI passar |
 
 **Nota sobre o Vercel (decidido em 2026-09-13):** o frontend saiu do Vercel do projecto
 antigo, mas **volta a usar o Vercel** — desta vez com conta e CI/CD próprios do Lukeny,
@@ -386,9 +386,9 @@ BROWSER (React + Vite + TS)
    └─→ VERCEL ── serve o build estático em janelasparaalma.com, deploy automático
          │        (rewrite estático em vercel.json, sem servidor nosso pelo meio)
          │
-         └─→ /api/* ──→ API PRÓPRIA (FastAPI, container, Cloud Run)
+         └─→ /api/* ──→ API PRÓPRIA (FastAPI, container, Render)   
                             │
-                            ├─→ Postgres próprio (Cloud SQL)      dados, tudo
+                            ├─→ Postgres próprio (Neon)           dados, tudo
                             ├─→ Cloudflare R2                      ficheiros (avatares, etc.)
                             └─→ Auth próprio (JWT, argon2)         login, identidade
 ```
@@ -417,7 +417,7 @@ O browser fala **sempre com `/api/*` na mesma origem** — nunca com um URL abso
 API. Em dev (`npm run dev`) o proxy do Vite (`vite.config.ts`) reencaminha `/api/*` para
 `http://localhost:8000`. Em produção, `frontend/vercel.json` faz o mesmo por um
 `rewrite` (proxy do lado do Vercel, não um redirect — o browser nunca vê o domínio da
-API): `/api/*` → o URL público `https://` do serviço da API no Cloud Run. Esse URL só se
+API): `/api/*` → o URL público `https://` do serviço da API no Render. Esse URL só se
 conhece depois do primeiro deploy da API, tal como acontecia antes com o `API_URL` do
 NGINX — só que agora fica escrito directamente em `vercel.json` (não há `envsubst`: o
 Vercel não passa uma variável de ambiente para dentro do ficheiro de rewrites, o valor
@@ -446,15 +446,26 @@ Apple compra assim). Os ids dos produtos são iguais nas lojas e no código; os 
 vivem só nas consolas das lojas. A app só celebra quando a API já mostra a compra
 (`esperarPelaApi`). Passos, custos e privacidade em `docs/APP_LOJAS.md`.
 
-Produção da API (Cloud Run): scripts de provisionamento e deploy em `infra/gcloud/` (ver
-o `README.md` lá). **Decisão do dono do projecto (2026-09-15): o deploy da API passa a
-ser automático**, tal como o do frontend — um push/merge para `main` builda a imagem,
-migra o esquema e actualiza o Cloud Run sozinho (job `deploy-api` em
-`.github/workflows/ci.yml`), sem pausa manual. Ver §9 e §10 para o detalhe e a rede de
-segurança que fica no lugar dessa pausa — não é a mesma coisa que "sem cuidado nenhum".
-Antes disto o deploy era sempre manual (`infra/gcloud/04-deploy.sh`/`05-migrate.sh`
-corridos à mão); esses scripts continuam a existir e a funcionar exactamente na mesma,
-para quem preferir correr um deploy fora do fluxo automático.
+**Produção da API: Render + Neon (desde Dezembro de 2026).** A API e a base de dados
+estiveram no Google Cloud (Cloud Run + Cloud SQL) até acabar o crédito gratuito dessa
+conta; a mudança foi só de alojamento, sem alterar código nem dados. Hoje:
+
+- **API:** serviço `jpa-api` no Render, região Frankfurt, definido em `render.yaml` na
+  raiz do repositório (a mesma imagem de `infra/docker/api.Dockerfile`). As variáveis
+  secretas vivem no painel do Render, nunca no ficheiro.
+- **Base de dados:** projecto `JPA` na Neon, Postgres 16, região Frankfurt (a mesma
+  cidade da API). Plano grátis: **100 horas de computação por mês**; a base adormece sem
+  pedidos e acorda no seguinte. Por isso `/saude` não toca na base de dados, e nada deve
+  passar a consultá-la em ciclo sem necessidade. Os dados ficam na Europa.
+- **Deploy automático** (decisão do dono do projecto, 2026-09-15, mantida): o Render
+  publica cada commit de `main`, mas só depois de o CI do GitHub passar nesse commit
+  (`autoDeployTrigger: checksPass`). Antes de a versão nova servir pedidos corre
+  `python -m alembic upgrade head` (`preDeployCommand`); se a migração falhar, a versão
+  antiga continua no ar. Ver §9 e §10.
+- **Tarefas diárias:** `.github/workflows/tarefas-agendadas.yml` (§4.8).
+
+Os scripts de `infra/gcloud/` ficam só como histórico do alojamento anterior: já não são
+o caminho de deploy e não devem ser corridos contra a produção.
 
 ---
 
@@ -542,19 +553,23 @@ activa; verificar e testar isso explicitamente.**
    (`POST`/`DELETE /admin/clinicas[/{id}]`): uma clínica com pedidos de consulta nunca se
    apaga (`agendamentos_clinicos` tem `RESTRICT`) -- fica desactivada e pode ser
    reactivada (`ClinicaParceiraService.remover`).
-8. **Endpoints internos (Cloud Scheduler, nunca um browser) usam um segredo partilhado
+8. **Endpoints internos (tarefas agendadas, nunca um browser) usam um segredo partilhado
    em cabeçalho, nunca sessão.** `obter_cron_valido` (`core/dependencies.py`) compara
    `X-Cron-Secret` com `CRON_SECRET` via `hmac.compare_digest`; sem o segredo configurado,
    recusa sempre — nunca fica "aberto por engano" em produção por falta de configuração.
    Hoje há dois: `/interno/eliminar-contas-pendentes` (W-03) e
    `/interno/lembretes-exercicios` (lembrete diário de treino por email, só a quem activou
    "Lembretes de Exercícios Visuais", tem acesso, treinou nos últimos 14 dias e ainda não
-   treinou hoje em Luanda — `LembreteExerciciosService`). Os jobs do Cloud Scheduler correm
-   sem novas tentativas automáticas: repetir reenviaria a quem já recebeu. Activos desde
-   2026-09-30 (`eliminar-contas-pendentes` às 04:00 e `lembretes-exercicios` às 18:00, hora
-   de Luanda; `europe-west1`); segredo `jpa-cron-secret` no Secret Manager. Nunca correr
-   o `03-secrets.sh` inteiro só para mexer num segredo: sem `JWT_SECRET_KEY` definido,
-   ele gera uma chave de sessão nova e desliga toda a gente (§10).
+   treinou hoje em Luanda — `LembreteExerciciosService`). Quem os chama é o workflow
+   `.github/workflows/tarefas-agendadas.yml` do GitHub Actions (desde Dezembro de 2026;
+   antes, o Cloud Scheduler): `eliminar-contas-pendentes` às 04:00 e
+   `lembretes-exercicios` às 18:00, hora de Luanda, directo ao serviço da API (variável
+   `API_URL` do repositório), com o segredo `CRON_SECRET` do GitHub -- o mesmo valor da
+   variável `CRON_SECRET` no Render. Sem novas tentativas automáticas: repetir reenviaria
+   a quem já recebeu. Só corre com a variável `TAREFAS_AGENDADAS_ATIVAS=true`. O GitHub
+   desliga agendamentos de um repositório sem actividade há 60 dias: se o projecto parar,
+   voltar a activar o workflow. Trocar a `JWT_SECRET_KEY` no Render desliga toda a gente
+   (§10).
 9. **Dados de saúde só com consentimento expresso, verificado na API (Lei n.º 22/11,
    art. 13.º e 14.º; 2026-09-30).** Resultados de rastreio e de exercícios são dados
    sensíveis. O consentimento é separado dos Termos, dado por um adulto (contas só para
@@ -971,13 +986,15 @@ chore(infra): adiciona docker-compose para desenvolvimento local
 4. Revisão humana obrigatória em tudo o que toque: esquema de dados (`orm_models.py` +
    migração Alembic), autenticação, paywall, papéis de utilizador
 5. **Migrações Alembic em produção — decisão do dono do projecto (2026-09-15):** passam
-   a correr sozinhas a seguir ao merge (job `deploy-api`), sem uma segunda pausa manual
+   a correr sozinhas a seguir ao merge (`preDeployCommand` do Render), sem uma segunda pausa manual
    depois disso. A confirmação humana continua a existir, só que já não é um passo à
    parte — é a própria revisão do PR (ponto 4): quem aprova o merge já viu a migração e
    o esquema resultante. Rede de segurança automática a seguir a esse ponto: o CI (ponto
    2) já correu essa mesma migração contra um Postgres real antes de sequer chegar aqui,
-   e `05-migrate.sh` tira sempre um backup do Cloud SQL logo antes de migrar a sério. Ver
-   §2 e §10.
+   e a Neon guarda a história das últimas 6 horas (plano grátis), que permite repor a
+   base no estado anterior à migração. Já não há um backup tirado de propósito antes de
+   cada migração, como havia no Cloud SQL: uma migração que apague ou reescreva dados
+   pede um `pg_dump` manual antes do merge. Ver §2 e §10.
 
 ---
 
@@ -993,10 +1010,9 @@ chore(infra): adiciona docker-compose para desenvolvimento local
 separada depois do merge, para o deploy do backend acompanhar o do frontend (automático
 a cada push/merge para `main`, ver §2/§9). A confirmação humana não desapareceu, mudou
 de sítio: acontece na revisão do PR (§9 ponto 4), reforçada por três redes automáticas —
-`alembic upgrade head` já corre no CI antes do merge (§9 ponto 2), `05-migrate.sh` tira
-sempre um backup do Cloud SQL antes de migrar a sério, e o deploy da API só acontece
-depois da migração correr sem erro. Ver `infra/gcloud/06-ci-cd-setup.sh` para o desenho
-completo (Workload Identity Federation, sem chaves de longa duração).
+`alembic upgrade head` já corre no CI antes do merge (§9 ponto 2), a Neon permite repor
+a base num ponto das últimas 6 horas, e a versão nova da API só começa a servir pedidos
+depois de a migração correr sem erro (`preDeployCommand` em `render.yaml`).
 
 ---
 
