@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://jpa-api-73u3krcgwa-ew.a.run.app/:path*"
+      "destination": "https://jpa-api.onrender.com/:path*"
     },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
